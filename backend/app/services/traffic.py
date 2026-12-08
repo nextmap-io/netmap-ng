@@ -193,10 +193,21 @@ async def port_history(
     # Observium names port RRD files `port-{ifIndex}.rrd` per device.
     hostname = port_info["hostname"]
     port_identifier = str(port_info.get("ifIndex") or port_info["port_id"])
-    # Relative windows ("-24h"/"now") barely move within the cache TTL, and
-    # this bounds how often anonymous public viewers can make us run rrdtool.
+    return await rrd_history(hostname, port_identifier, start, end, resolution)
+
+
+async def rrd_history(
+    hostname: str, port_identifier: str, start: str, end: str, resolution: int
+) -> dict[str, Any]:
+    """RRD history for one RRD file, shared through the short TTL cache.
+
+    Relative windows ("-24h"/"now") barely move within the cache TTL, and
+    this bounds how often viewers (anonymous public ones included) can make
+    us run rrdtool. An empty result (rrdtool failed, timed out or found no
+    free slot) is cached too, which sheds load while rrdtool is struggling.
+    """
     return await observium.cached(
-        ("rrd_history", hostname, port_identifier, start, end, resolution),
+        ("rrd_history", hostname, str(port_identifier), start, end, resolution),
         lambda: rrd.fetch_history(hostname, port_identifier, start, end, resolution),
     )
 

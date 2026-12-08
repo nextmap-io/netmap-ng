@@ -10,7 +10,7 @@ from app.models.link import LinkType
 from app.auth.oauth import get_current_user
 from app.auth.guards import require_map_owner
 from app.api.maps import _serialize_link
-from app.api.validation import SafeHttpUrl
+from app.api.validation import OBSERVIUM_ID_MAX, SafeHttpUrl
 
 router = APIRouter(prefix="/api/maps/{map_id}/links", tags=["links"])
 
@@ -60,8 +60,8 @@ class LinkCreate(BaseModel):
     datasource: dict = Field(
         default_factory=lambda: {"type": "static", "in": 0, "out": 0}
     )
-    observium_port_id_a: int | None = None
-    observium_port_id_b: int | None = None
+    observium_port_id_a: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
+    observium_port_id_b: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
     info_url_in: SafeHttpUrl | None = Field(None, max_length=512)
     info_url_out: SafeHttpUrl | None = Field(None, max_length=512)
     extra: dict = Field(default_factory=dict)
@@ -82,8 +82,8 @@ class LinkUpdate(BaseModel):
     duplex: Literal["full", "half"] | None = None
     width: int | None = Field(None, ge=1, le=50)
     datasource: dict | None = None
-    observium_port_id_a: int | None = None
-    observium_port_id_b: int | None = None
+    observium_port_id_a: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
+    observium_port_id_b: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
     info_url_in: SafeHttpUrl | None = Field(None, max_length=512)
     info_url_out: SafeHttpUrl | None = Field(None, max_length=512)
     extra: dict | None = None

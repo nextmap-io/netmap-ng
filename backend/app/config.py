@@ -1,9 +1,10 @@
 import logging
 import secrets
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from typing import Annotated
 
 logger = logging.getLogger("netmap")
 
@@ -42,6 +43,9 @@ class Settings(BaseSettings):
     observium_db_user: str = "netmap_ro"
     observium_db_password: str = ""
     observium_db_name: str = "observium"
+    # Max seconds for one Observium query (pool checkout included); past it
+    # the request gets a 503 instead of holding a worker.
+    observium_query_timeout: Annotated[float, Field(gt=0, le=300)] = 10.0
 
     # Observium RRD
     observium_rrd_path: str = "/opt/observium/rrd"

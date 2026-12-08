@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.oauth import get_current_user
 from app.auth.guards import require_editor, require_map_read
 from app.models import Link, Node, get_db
-from app.datasources import observium, rrd
+from app.models.database import release_db
+from app.datasources import observium
 from app.services import traffic
 
 logger = logging.getLogger("netmap.datasources")
@@ -75,7 +76,9 @@ async def get_live_traffic(
     """
     await require_map_read(map_id, user, db)
     result = await db.execute(select(Link).where(Link.map_id == map_id))
-    return await traffic.live_traffic(result.scalars().all())
+    links = result.scalars().all()
+    await release_db(db)
+    return await traffic.live_traffic(links)
 
 
 @router.get("/traffic/nodes")
@@ -90,7 +93,9 @@ async def get_nodes_status(
     """
     await require_map_read(map_id, user, db)
     result = await db.execute(select(Node).where(Node.map_id == map_id))
-    return await traffic.node_statuses(result.scalars().all())
+    nodes = result.scalars().all()
+    await release_db(db)
+    return await traffic.node_statuses(nodes)
 
 
 @router.get("/traffic/history")
@@ -125,7 +130,8 @@ async def get_traffic_history(
     if not link_found:
         raise HTTPException(403, "This data source is not part of the specified map")
 
-    return await rrd.fetch_history(hostname, port_identifier, start, end, resolution)
+    await release_db(db)
+    return await traffic.rrd_history(hostname, port_identifier, start, end, resolution)
 
 
 @router.get("/traffic/history/by-port")
@@ -157,5 +163,6 @@ async def get_traffic_history_by_port(
             403, "This port is not bound to any link in the specified map"
         )
 
+    await release_db(db)
     data = await traffic.port_history(port_id, start, end, resolution)
     return data if data is not None else traffic.empty_history()

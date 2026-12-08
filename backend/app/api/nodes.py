@@ -10,7 +10,7 @@ from app.models.node import NodeType
 from app.auth.oauth import get_current_user
 from app.auth.guards import require_map_owner
 from app.api.maps import _serialize_node
-from app.api.validation import SafeHttpUrl
+from app.api.validation import OBSERVIUM_ID_MAX, SafeHttpUrl
 
 logger = logging.getLogger("netmap.audit")
 router = APIRouter(prefix="/api/maps/{map_id}/nodes", tags=["nodes"])
@@ -25,7 +25,7 @@ class NodeCreate(BaseModel):
     parent_id: str | None = None
     width: float | None = Field(None, ge=1, le=10_000, allow_inf_nan=False)
     height: float | None = Field(None, ge=1, le=10_000, allow_inf_nan=False)
-    observium_device_id: int | None = None
+    observium_device_id: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
     style: dict = Field(default_factory=dict)
     info_url: SafeHttpUrl | None = Field(None, max_length=512)
     extra: dict = Field(default_factory=dict)
@@ -41,7 +41,7 @@ class NodeUpdate(BaseModel):
     parent_id: str | None = None
     width: float | None = Field(None, ge=1, le=10_000, allow_inf_nan=False)
     height: float | None = Field(None, ge=1, le=10_000, allow_inf_nan=False)
-    observium_device_id: int | None = None
+    observium_device_id: int | None = Field(None, ge=1, le=OBSERVIUM_ID_MAX)
     icon: str | None = Field(None, max_length=512)
     locked: bool | None = None
     style: dict | None = None

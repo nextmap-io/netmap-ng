@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import Map, Link, Node, get_db
+from app.models.database import release_db
 from app.config import get_settings
 from app.services import traffic
 
@@ -157,8 +158,10 @@ async def get_public_traffic(token: str, db: AsyncSession = Depends(get_db)):
     m = await _get_public_map(token, db)
     ps = m.public_settings or {}
     show_bps = ps.get("show_bps", False)
+    links = m.links
+    await release_db(db)
 
-    live = await traffic.live_traffic(m.links)
+    live = await traffic.live_traffic(links)
     traffic_data: dict[str, dict[str, Any]] = {}
     for link_id, entry in live.items():
         public_entry = {key: entry[key] for key in _PUBLIC_TRAFFIC_KEYS}
@@ -173,7 +176,9 @@ async def get_public_traffic(token: str, db: AsyncSession = Depends(get_db)):
 async def get_public_nodes_status(token: str, db: AsyncSession = Depends(get_db)):
     """Node up/down status keyed by node id (no Observium device ids)."""
     m = await _get_public_map(token, db)
-    return await traffic.node_statuses(m.nodes)
+    nodes = m.nodes
+    await release_db(db)
+    return await traffic.node_statuses(nodes)
 
 
 @router.get("/maps/{token}/links/{link_id}/history")
@@ -198,4 +203,5 @@ async def get_public_link_history(
     link = next((lnk for lnk in m.links if lnk.id == link_id), None)
     if link is None:
         raise HTTPException(404, "Traffic history not available")
+    await release_db(db)
     return await traffic.link_history(link, start, end, resolution)
