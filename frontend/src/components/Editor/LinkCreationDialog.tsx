@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
+import { useDialogKeys } from "@/hooks/useDialogKeys";
 import type { MapNode, MapLink, LinkType, ObserviumPort } from "@/types";
 import { parseBandwidth, formatBandwidthLabel } from "@/utils/bandwidth";
 import { portSpeedBps } from "@/utils/portSpeed";
@@ -53,6 +54,8 @@ export function LinkCreationDialog({
   const [portB, setPortB] = useState<ObserviumPort | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(open, onClose, dialogRef);
 
   // Filter out group nodes
   const availableNodes = useMemo(
@@ -171,10 +174,12 @@ export function LinkCreationDialog({
   return (
     <div role="presentation" className={BACKDROP}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="link-create-title"
-        className={`${SURFACE} w-full max-w-md max-h-[90vh] overflow-y-auto`}
+        tabIndex={-1}
+        className={`${SURFACE} w-full max-w-md max-h-[90vh] overflow-y-auto outline-none`}
       >
         {/* Header */}
         <div className="px-4 pt-4 pb-2">

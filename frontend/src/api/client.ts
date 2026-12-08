@@ -48,14 +48,30 @@ async function toApiError(res: Response, fallback: string): Promise<ApiError> {
   return new ApiError(res.status, detail || fallback, detail);
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+/**
+ * How a request reacts to a 401. An interactive request (user action, page
+ * load) sends the browser to the sign-in page; a background one (live-data
+ * polls, periodic refresh) only throws, so a wallboard keeps showing the map
+ * and the caller can flag the expired session instead.
+ */
+export interface RequestMode {
+  background?: boolean;
+}
+
+let redirectingToLogin = false;
+
+async function request<T>(path: string, options?: RequestInit, mode?: RequestMode): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     credentials: "include",
-    headers: { "Content-Type": "application/json", ...options?.headers },
     ...options,
+    headers: { "Content-Type": "application/json", ...options?.headers },
   });
   if (res.status === 401) {
-    window.location.href = "/welcome";
+    // Several requests may fail together: navigate once.
+    if (!mode?.background && !redirectingToLogin) {
+      redirectingToLogin = true;
+      window.location.href = "/welcome";
+    }
     throw new ApiError(401, "Unauthorized");
   }
   if (res.status === 403) {
@@ -78,9 +94,10 @@ function qs(params: Record<string, string | undefined>): string {
   return p.toString();
 }
 
-async function publicRequest<T>(path: string): Promise<T> {
+async function publicRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { "Content-Type": "application/json" },
+    signal,
   });
   if (res.status === 404) {
     throw await toApiError(res, "Not found");
@@ -94,7 +111,8 @@ async function publicRequest<T>(path: string): Promise<T> {
 export const api = {
   // Maps
   listMaps: () => request<MapSummary[]>("/api/maps"),
-  getMap: (id: string) => request<NetmapData>(`/api/maps/${encodeURIComponent(id)}`),
+  getMap: (id: string, mode?: RequestMode) =>
+    request<NetmapData>(`/api/maps/${encodeURIComponent(id)}`, undefined, mode),
   createMap: (data: { name: string; description?: string }) =>
     request<{ id: string; name: string }>("/api/maps", { method: "POST", body: JSON.stringify(data) }),
   updateMap: (id: string, data: Record<string, unknown>) =>
@@ -145,10 +163,11 @@ export const api = {
     const query = deviceIds ? `?${qs({ device_ids: deviceIds.join(",") })}` : "";
     return request<Record<string, unknown>[]>(`/api/datasources/observium/neighbours${query}`);
   },
+  // Polled in the background: a 401 never navigates away (see RequestMode).
   getLiveTraffic: (mapId: string, signal?: AbortSignal) =>
-    request<TrafficData>(`/api/datasources/traffic/live?${qs({ map_id: mapId })}`, { signal }),
+    request<TrafficData>(`/api/datasources/traffic/live?${qs({ map_id: mapId })}`, { signal }, { background: true }),
   getNodeStatus: (mapId: string, signal?: AbortSignal) =>
-    request<NodeStatusData>(`/api/datasources/traffic/nodes?${qs({ map_id: mapId })}`, { signal }),
+    request<NodeStatusData>(`/api/datasources/traffic/nodes?${qs({ map_id: mapId })}`, { signal }, { background: true }),
   getTrafficHistory: (hostname: string, portId: string, mapId: string, start?: string, end?: string) =>
     request<TrafficHistory>(`/api/datasources/traffic/history?${qs({ hostname, port_identifier: portId, map_id: mapId, start: start || "-24h", end: end || "now" })}`),
   getTrafficHistoryByPort: (portId: number, mapId: string, start?: string, end?: string) =>
@@ -158,12 +177,12 @@ export const api = {
   getUser: () => request<{ sub: string; name: string; email: string }>("/auth/me"),
 
   // Public (no auth)
-  getPublicMap: (token: string) =>
-    publicRequest<NetmapData>(`/api/public/maps/${encodeURIComponent(token)}`),
-  getPublicTraffic: (token: string) =>
-    publicRequest<TrafficData>(`/api/public/maps/${encodeURIComponent(token)}/traffic`),
-  getPublicNodeStatus: (token: string) =>
-    publicRequest<NodeStatusData>(`/api/public/maps/${encodeURIComponent(token)}/nodes-status`),
+  getPublicMap: (token: string, signal?: AbortSignal) =>
+    publicRequest<NetmapData>(`/api/public/maps/${encodeURIComponent(token)}`, signal),
+  getPublicTraffic: (token: string, signal?: AbortSignal) =>
+    publicRequest<TrafficData>(`/api/public/maps/${encodeURIComponent(token)}/traffic`, signal),
+  getPublicNodeStatus: (token: string, signal?: AbortSignal) =>
+    publicRequest<NodeStatusData>(`/api/public/maps/${encodeURIComponent(token)}/nodes-status`, signal),
   /** Link traffic history on a public map (404 unless the map allows show_graph). */
   getPublicLinkHistory: (token: string, linkId: string, start?: string, end?: string, resolution?: number) =>
     publicRequest<TrafficHistory>(

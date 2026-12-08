@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MapNode, NodeType } from "@/types";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
+import { CommitInput } from "./CommitInput";
 import { DevicePicker } from "./DevicePicker";
 import { FormField } from "./FormField";
 import {
@@ -67,22 +68,24 @@ export function NodeProperties({
         <div className="space-y-2">
           <FormField label="Name" labelClassName={labelClass}>
             {(id) => (
-              <input
+              <CommitInput
                 id={id}
                 type="text"
+                entityKey={node.id}
                 value={node.name}
-                onChange={(e) => onUpdate({ name: e.target.value })}
+                onCommit={(v) => onUpdate({ name: v })}
                 className={inputClass}
               />
             )}
           </FormField>
           <FormField label="Label" labelClassName={labelClass}>
             {(id) => (
-              <input
+              <CommitInput
                 id={id}
                 type="text"
+                entityKey={node.id}
                 value={node.label}
-                onChange={(e) => onUpdate({ label: e.target.value })}
+                onCommit={(v) => onUpdate({ label: v })}
                 className={inputClass}
               />
             )}
@@ -112,28 +115,26 @@ export function NodeProperties({
         <div className="grid grid-cols-2 gap-2">
           <FormField label="Width" labelClassName={labelClass}>
             {(id) => (
-              <input
+              <CommitInput
                 id={id}
                 type="number"
-                value={node.width ?? ""}
+                entityKey={node.id}
+                value={node.width != null ? String(node.width) : ""}
                 placeholder="auto"
-                onChange={(e) =>
-                  onUpdate({ width: e.target.value ? parseInt(e.target.value, 10) : null })
-                }
+                onCommit={(v) => onUpdate({ width: v ? parseInt(v, 10) : null })}
                 className={inputClass}
               />
             )}
           </FormField>
           <FormField label="Height" labelClassName={labelClass}>
             {(id) => (
-              <input
+              <CommitInput
                 id={id}
                 type="number"
-                value={node.height ?? ""}
+                entityKey={node.id}
+                value={node.height != null ? String(node.height) : ""}
                 placeholder="auto"
-                onChange={(e) =>
-                  onUpdate({ height: e.target.value ? parseInt(e.target.value, 10) : null })
-                }
+                onCommit={(v) => onUpdate({ height: v ? parseInt(v, 10) : null })}
                 className={inputClass}
               />
             )}
@@ -342,12 +343,13 @@ export function NodeProperties({
         <p className="text-sm text-muted-foreground mt-1">Z-order {node.z_order ?? 0}</p>
         <FormField label="Icon" labelClassName={`${labelClass} mt-2`}>
           {(id) => (
-            <input
+            <CommitInput
               id={id}
               type="text"
+              entityKey={node.id}
               value={node.icon ?? ""}
               placeholder="icon name / short code"
-              onChange={(e) => onUpdate({ icon: e.target.value || null })}
+              onCommit={(v) => onUpdate({ icon: v || null })}
               className={inputClass}
             />
           )}
@@ -359,11 +361,12 @@ export function NodeProperties({
         <h3 className={BLOCK_TITLE}>URL</h3>
         <FormField label="Info URL" labelClassName={labelClass}>
           {(id) => (
-            <input
+            <CommitInput
               id={id}
               type="text"
+              entityKey={node.id}
               value={node.info_url ?? ""}
-              onChange={(e) => onUpdate({ info_url: e.target.value || null })}
+              onCommit={(v) => onUpdate({ info_url: v || null })}
               className={inputClass}
               placeholder="https://..."
             />

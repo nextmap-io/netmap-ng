@@ -3,6 +3,13 @@ import type { NetmapData, MapSettings, TrafficData, NodeStatusData, MapNode, Map
 import { DEFAULT_NODE_WIDTH, DEFAULT_NODE_HEIGHT } from "@/types";
 import { api, ApiError } from "@/api/client";
 import { toast } from "@/hooks/useToast";
+import {
+  STRUCTURE_REFRESH_MS,
+  STRUCTURE_REFRESH_POLLS,
+  onWake,
+  pollTimeoutMs,
+  refreshMs,
+} from "@/utils/polling";
 
 /** Rendered footprint of a node, falling back to the shared default size. */
 const nodeW = (n: MapNode) => n.width || DEFAULT_NODE_WIDTH;
@@ -66,6 +73,39 @@ function linkEditable(l: MapLink): Record<string, unknown> {
     z_order: l.z_order,
   };
 }
+
+/**
+ * Roll back a failed optimistic edit: on the edited entities only, restore the
+ * edited keys to their pre-edit value — and only where the value is still the
+ * one this edit applied, so a later (successful) edit is not clobbered.
+ */
+function revertFields<T extends { id: string }>(
+  current: T[],
+  before: T[],
+  applied: T[],
+  ids: Set<string>,
+  keys: string[],
+): T[] {
+  const beforeById = new Map(before.map((e) => [e.id, e]));
+  const appliedById = new Map(applied.map((e) => [e.id, e]));
+  return current.map((e) => {
+    if (!ids.has(e.id)) return e;
+    const prev = beforeById.get(e.id) as Record<string, unknown> | undefined;
+    const mine = appliedById.get(e.id) as Record<string, unknown> | undefined;
+    if (!prev || !mine) return e;
+    const cur = e as Record<string, unknown>;
+    let next: Record<string, unknown> | null = null;
+    for (const k of keys) {
+      if (JSON.stringify(cur[k]) !== JSON.stringify(mine[k])) continue;
+      next ??= { ...cur };
+      next[k] = prev[k];
+    }
+    return next ? (next as T) : e;
+  });
+}
+
+/** Incremented by every full loadMap: a response for an older call is dropped. */
+let loadSeq = 0;
 
 function cloneMap<T>(items: T[]): T[] {
   return items.map((i) => structuredClone(i));
@@ -241,6 +281,11 @@ interface MapStore {
   loading: boolean;
   error: string | null;
   errorStatus: number | null;
+  /**
+   * A background poll got a 401: the session expired. The map keeps showing
+   * the last data and a banner offers to sign in again (no redirect).
+   */
+  sessionExpired: boolean;
 
   // Editor state
   editMode: boolean;
@@ -270,6 +315,8 @@ interface MapStore {
   _pollTimer: ReturnType<typeof setInterval> | null;
   _trafficAbort: AbortController | null;
   _pollMapId: string | null;
+  /** Removes the visibility/online listeners of the active poll. */
+  _pollCleanup: (() => void) | null;
 
   // Actions
   /**
@@ -278,8 +325,12 @@ interface MapStore {
    * already loaded, it delegates to the silent `refreshMap`.
    */
   loadMap: (id: string, options?: { reset?: boolean }) => Promise<void>;
-  /** Re-fetch the current map without loading state or clearing undo (viewport stays put). */
-  refreshMap: () => Promise<void>;
+  /**
+   * Re-fetch the current map without loading state or clearing undo (viewport
+   * stays put). `background`: periodic wallboard refresh — no toast, no 401
+   * redirect, and the result is dropped if an edit started meanwhile.
+   */
+  refreshMap: (options?: { background?: boolean }) => Promise<void>;
   setEditMode: (on: boolean) => void;
 
   // Canvas search & filter
@@ -375,6 +426,7 @@ export const useMapStore = create<MapStore>((set, get) => ({
   loading: false,
   error: null,
   errorStatus: null,
+  sessionExpired: false,
   editMode: false,
   selectedNodeIds: [],
   selectedLinkIds: [],
@@ -390,6 +442,7 @@ export const useMapStore = create<MapStore>((set, get) => ({
   _pollTimer: null,
   _trafficAbort: null,
   _pollMapId: null,
+  _pollCleanup: null,
   _undoStack: [],
   _redoStack: [],
   canUndo: false,
@@ -404,6 +457,7 @@ export const useMapStore = create<MapStore>((set, get) => ({
       return;
     }
 
+    const seq = ++loadSeq;
     const switching = current.map?.id !== id;
     set({
       loading: true,
@@ -413,6 +467,8 @@ export const useMapStore = create<MapStore>((set, get) => ({
     });
     try {
       const data = await api.getMap(id);
+      // Another map was requested meanwhile: this response is stale.
+      if (seq !== loadSeq) return;
       const { searchQuery, activeTypeFilters } = get();
       set({
         map: data,
@@ -430,20 +486,25 @@ export const useMapStore = create<MapStore>((set, get) => ({
       // Start traffic polling after map loads
       get().startTrafficPolling();
     } catch (e: unknown) {
+      if (seq !== loadSeq) return;
       const message = e instanceof Error ? e.message : "Failed to load map";
       const status = e instanceof ApiError ? e.status : null;
       set({ error: message, errorStatus: status, loading: false });
     }
   },
 
-  refreshMap: async () => {
+  refreshMap: async (options) => {
+    const background = !!options?.background;
     const before = get().map;
     if (!before) return;
     const id = before.id;
+    const seq = loadSeq;
     try {
-      const data = await api.getMap(id);
+      const data = await api.getMap(id, { background });
       // Ignore a late response if the user switched maps meanwhile.
-      if (get().map?.id !== id) return;
+      if (get().map?.id !== id || seq !== loadSeq) return;
+      // A background refresh must not overwrite an edit started meanwhile.
+      if (background && (get().editMode || get().saving)) return;
       const { searchQuery, activeTypeFilters, selectedNodeIds, selectedLinkIds } = get();
       // Drop selections pointing at entities that no longer exist.
       const nodeIds = new Set(data.nodes.map((n) => n.id));
@@ -463,10 +524,12 @@ export const useMapStore = create<MapStore>((set, get) => ({
           : {}),
       });
       // Settings may have changed the refresh interval: restart active polling.
-      const oldInterval = before.settings?.refresh_interval ?? 300;
-      const newInterval = data.settings?.refresh_interval ?? 300;
+      const oldInterval = refreshMs(before.settings?.refresh_interval);
+      const newInterval = refreshMs(data.settings?.refresh_interval);
       if (oldInterval !== newInterval && get()._pollMapId === id) get().startTrafficPolling();
     } catch (e) {
+      // The wallboard refresh simply tries again later; the live poll reports outages.
+      if (background) return;
       toast.fromError(e, "Failed to refresh map");
     }
   },
@@ -551,11 +614,16 @@ export const useMapStore = create<MapStore>((set, get) => ({
       commitUndoSnapshot(set, get, snap);
       set({ saving: false, lastSaved: Date.now() });
     } catch (e) {
-      // Revert to saved state
-      set({
-        map: { ...get().map!, nodes: previousNodes },
-        saving: false,
-      });
+      // Revert only this node's edited fields, and only on the same map.
+      set({ saving: false });
+      const cur = get().map;
+      if (cur && cur.id === map.id) {
+        const nodes = revertFields(cur.nodes, previousNodes, newNodes, new Set([nodeId]), Object.keys(fields));
+        set({
+          map: { ...cur, nodes },
+          matchedNodeIds: computeMatches(nodes, get().searchQuery, get().activeTypeFilters),
+        });
+      }
       toast.fromError(e, "Failed to save node");
     }
   },
@@ -569,26 +637,23 @@ export const useMapStore = create<MapStore>((set, get) => ({
     const previousLinks = map.links;
 
     // Optimistically update local state
-    set({
-      map: {
-        ...map,
-        links: map.links.map((l: MapLink) =>
-          l.id === linkId ? { ...l, ...fields } : l
-        ),
-      },
-      saving: true,
-    });
+    const newLinks = map.links.map((l: MapLink) =>
+      l.id === linkId ? { ...l, ...fields } : l
+    );
+    set({ map: { ...map, links: newLinks }, saving: true });
 
     try {
       await api.updateLink(map.id, linkId, fields);
       commitUndoSnapshot(set, get, snap);
       set({ saving: false, lastSaved: Date.now() });
     } catch (e) {
-      // Revert to saved state
-      set({
-        map: { ...get().map!, links: previousLinks },
-        saving: false,
-      });
+      // Revert only this link's edited fields, and only on the same map.
+      set({ saving: false });
+      const cur = get().map;
+      if (cur && cur.id === map.id) {
+        const links = revertFields(cur.links, previousLinks, newLinks, new Set([linkId]), Object.keys(fields));
+        set({ map: { ...cur, links } });
+      }
       toast.fromError(e, "Failed to save link");
     }
   },
@@ -620,7 +685,15 @@ export const useMapStore = create<MapStore>((set, get) => ({
       commitUndoSnapshot(set, get, snap);
       set({ saving: false, lastSaved: Date.now() });
     } catch (e) {
-      set({ map: { ...get().map!, nodes: previousNodes }, saving: false });
+      set({ saving: false });
+      const cur = get().map;
+      if (cur && cur.id === map.id) {
+        const nodes = revertFields(cur.nodes, previousNodes, newNodes, idSet, Object.keys(fields));
+        set({
+          map: { ...cur, nodes },
+          matchedNodeIds: computeMatches(nodes, get().searchQuery, get().activeTypeFilters),
+        });
+      }
       toast.fromError(e, `Failed to update ${ids.length} node${ids.length > 1 ? "s" : ""}`);
     }
   },
@@ -646,7 +719,12 @@ export const useMapStore = create<MapStore>((set, get) => ({
       commitUndoSnapshot(set, get, snap);
       set({ saving: false, lastSaved: Date.now() });
     } catch (e) {
-      set({ map: { ...get().map!, links: previousLinks }, saving: false });
+      set({ saving: false });
+      const cur = get().map;
+      if (cur && cur.id === map.id) {
+        const links = revertFields(cur.links, previousLinks, newLinks, idSet, Object.keys(fields));
+        set({ map: { ...cur, links } });
+      }
       toast.fromError(e, `Failed to update ${ids.length} link${ids.length > 1 ? "s" : ""}`);
     }
   },
@@ -1045,23 +1123,53 @@ export const useMapStore = create<MapStore>((set, get) => ({
   setTraffic: (data) => set({ traffic: data }),
 
   startTrafficPolling: () => {
-    const { map, _pollTimer, _trafficAbort } = get();
+    const { map, _pollTimer, _trafficAbort, _pollCleanup } = get();
     if (_pollTimer) clearInterval(_pollTimer);
     if (_trafficAbort) _trafficAbort.abort();
+    if (_pollCleanup) _pollCleanup();
+    set({ _pollTimer: null, _trafficAbort: null, _pollCleanup: null });
     if (!map) return;
 
     const pollMapId = map.id;
-    const interval = (map.settings?.refresh_interval ?? 300) * 1000;
+    // Sanitized (a NaN/invalid setting falls back to 300 s, floor 30 s).
+    const interval = refreshMs(map.settings?.refresh_interval);
+    const timeout = pollTimeoutMs(interval);
+    let lastFetchAt = 0;
+    // Wallboard structure refresh (view mode only): every N polls or T ms.
+    let pollsSinceRefresh = 0;
+    let lastStructureRefresh = Date.now();
+
+    const maybeRefreshStructure = () => {
+      pollsSinceRefresh += 1;
+      const due =
+        pollsSinceRefresh >= STRUCTURE_REFRESH_POLLS ||
+        Date.now() - lastStructureRefresh >= STRUCTURE_REFRESH_MS;
+      if (!due) return;
+      const { editMode, saving } = get();
+      // Never while editing: the editor owns the map state then.
+      if (editMode || saving) return;
+      pollsSinceRefresh = 0;
+      lastStructureRefresh = Date.now();
+      void get().refreshMap({ background: true });
+    };
 
     const fetchTraffic = async () => {
       // Bail if the active map changed since this cycle was scheduled.
       if (get()._pollMapId !== pollMapId) return;
+      lastFetchAt = Date.now();
 
       // Abort any still-in-flight request from a previous cycle.
       const prev = get()._trafficAbort;
       if (prev) prev.abort();
       const controller = new AbortController();
       set({ _trafficAbort: controller });
+      // A hung request is abandoned before the next cycle and reported as a
+      // live-data error (a plain abort from a map switch stays silent).
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeout);
 
       // Node status is polled alongside traffic but never flags the live-data
       // error: an older backend without the route (404) simply yields no status.
@@ -1081,27 +1189,43 @@ export const useMapStore = create<MapStore>((set, get) => ({
         const data = await api.getLiveTraffic(pollMapId, controller.signal);
         // Ignore a late response for a map that is no longer active.
         if (get()._pollMapId !== pollMapId) return;
-        set({ traffic: data, trafficError: false, lastTrafficAt: Date.now() });
+        set({ traffic: data, trafficError: false, lastTrafficAt: Date.now(), sessionExpired: false });
+        maybeRefreshStructure();
       } catch (e) {
-        // An abort is expected on map change/unmount — not a real error.
-        if (e instanceof DOMException && e.name === "AbortError") return;
         if (get()._pollMapId !== pollMapId) return;
-        set({ trafficError: true });
+        // An abort is expected on map change/unmount — not a real error.
+        const aborted = e instanceof DOMException && e.name === "AbortError";
+        if (aborted && !timedOut) return;
+        if (e instanceof ApiError && e.status === 401) {
+          // Background poll: keep the map on screen, offer to sign in again.
+          set({ trafficError: true, sessionExpired: true });
+        } else {
+          set({ trafficError: true });
+        }
       } finally {
+        clearTimeout(timer);
         await nodeStatusPoll;
       }
     };
 
+    // Back from a sleeping tab or a network drop: fetch now rather than wait
+    // for the next tick (throttled: both events often fire together).
+    const wake = () => {
+      if (Date.now() - lastFetchAt < 5000) return;
+      void fetchTraffic();
+    };
+
     set({ _pollMapId: pollMapId, trafficError: false });
-    fetchTraffic();
-    const timer = setInterval(fetchTraffic, Math.max(interval, 30000));
-    set({ _pollTimer: timer });
+    void fetchTraffic();
+    const pollTimer = setInterval(fetchTraffic, interval);
+    set({ _pollTimer: pollTimer, _pollCleanup: onWake(wake) });
   },
 
   stopTrafficPolling: () => {
-    const { _pollTimer, _trafficAbort } = get();
+    const { _pollTimer, _trafficAbort, _pollCleanup } = get();
     if (_pollTimer) clearInterval(_pollTimer);
     if (_trafficAbort) _trafficAbort.abort();
-    set({ _pollTimer: null, _trafficAbort: null, _pollMapId: null });
+    if (_pollCleanup) _pollCleanup();
+    set({ _pollTimer: null, _trafficAbort: null, _pollMapId: null, _pollCleanup: null });
   },
 }));
