@@ -229,6 +229,12 @@ function MapViewInner() {
   useEffect(() => {
     if (!editMode) return;
     const handler = (e: KeyboardEvent) => {
+      // The shortcuts overlay (itself a dialog) is closed by this handler.
+      if (showShortcutsRef.current && (e.key === "Escape" || e.key === "?")) {
+        e.preventDefault();
+        setShowShortcuts(false);
+        return;
+      }
       // The delete confirmation dialog owns the keyboard while open, as does
       // any other dialog holding the focus (map settings, link creation).
       if (pendingDeleteRef.current || isInDialog()) return;

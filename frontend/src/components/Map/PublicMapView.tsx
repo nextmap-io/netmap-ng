@@ -109,7 +109,6 @@ function PublicMapInner() {
         setLoaded({ token, map: data, error: null, errorStatus: null });
         // Sanitized: a NaN/invalid setting falls back to 300 s, floor 30 s.
         const intervalMs = refreshMs(data.settings?.refresh_interval);
-        let lastFetchAt = 0;
         let pollsSinceRefresh = 0;
         let lastStructureRefresh = Date.now();
 
@@ -133,7 +132,6 @@ function PublicMapInner() {
         };
 
         const fetchTraffic = () => {
-          lastFetchAt = Date.now();
           pollAbort?.abort();
           const controller = new AbortController();
           pollAbort = controller;
@@ -165,10 +163,9 @@ function PublicMapInner() {
         };
         fetchTraffic();
         interval = setInterval(fetchTraffic, intervalMs);
-        // Back from a sleeping tab / network drop: refresh now (throttled).
-        stopWake = onWake(() => {
-          if (Date.now() - lastFetchAt >= 5000) fetchTraffic();
-        });
+        // Back from a sleeping tab / network drop: refresh now (fetchTraffic
+        // aborts any request still in flight).
+        stopWake = onWake(fetchTraffic);
       })
       .catch((e: unknown) => {
         if (cancelled) return;

@@ -1134,7 +1134,6 @@ export const useMapStore = create<MapStore>((set, get) => ({
     // Sanitized (a NaN/invalid setting falls back to 300 s, floor 30 s).
     const interval = refreshMs(map.settings?.refresh_interval);
     const timeout = pollTimeoutMs(interval);
-    let lastFetchAt = 0;
     // Wallboard structure refresh (view mode only): every N polls or T ms.
     let pollsSinceRefresh = 0;
     let lastStructureRefresh = Date.now();
@@ -1156,7 +1155,6 @@ export const useMapStore = create<MapStore>((set, get) => ({
     const fetchTraffic = async () => {
       // Bail if the active map changed since this cycle was scheduled.
       if (get()._pollMapId !== pollMapId) return;
-      lastFetchAt = Date.now();
 
       // Abort any still-in-flight request from a previous cycle.
       const prev = get()._trafficAbort;
@@ -1209,9 +1207,10 @@ export const useMapStore = create<MapStore>((set, get) => ({
     };
 
     // Back from a sleeping tab or a network drop: fetch now rather than wait
-    // for the next tick (throttled: both events often fire together).
+    // for the next tick. Not throttled: a fetch fired on visibility may fail
+    // before the network is up, and the "online" that follows must retry
+    // (fetchTraffic aborts any request still in flight).
     const wake = () => {
-      if (Date.now() - lastFetchAt < 5000) return;
       void fetchTraffic();
     };
 
