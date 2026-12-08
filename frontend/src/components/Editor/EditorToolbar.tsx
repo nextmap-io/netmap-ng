@@ -97,7 +97,7 @@ export function EditorToolbar() {
       const positions = await computeAutoLayout(map.nodes, map.links, algorithm);
       const toApply = positions.filter((p) => targetIds.has(p.id));
       await applyNodePositions(toApply);
-      flow.fitView({ duration: 500, padding: 0.12 });
+      flow.fitView({ duration: 500, padding: "5.4%" });
     } catch (err) {
       console.error("Auto-layout failed:", err);
     } finally {

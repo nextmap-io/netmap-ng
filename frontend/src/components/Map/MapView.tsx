@@ -12,7 +12,8 @@ import {
   ConnectionMode,
   type Node,
   type Edge,
-  type NodeChange,
+  type NodeChangeset,
+  type PositionChange,
   type OnNodeDrag,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -391,25 +392,25 @@ function MapViewInner() {
   }, [builtEdges, setEdges]);
 
   const handleNodesChange = useCallback(
-    (changes: NodeChange[]) => {
-      // Filter out "remove" changes — nodes are only removed via our delete actions,
+    (changes: NodeChangeset<Node>) => {
+      // Drop "remove" changes — nodes are only removed via our delete actions,
       // never through ReactFlow's internal reconciliation (which can cause ghost removals)
-      const safe = changes.filter((c) => c.type !== "remove");
-      onNodesChange(safe);
-      if (!editMode) return;
+      for (const c of changes.getByType("remove")) changes.remove(c);
+      if (!editMode) {
+        onNodesChange(changes);
+        return;
+      }
 
-      const posChanges = safe.filter(
-        (c): c is Extract<NodeChange, { type: "position" }> =>
-          c.type === "position" && !!c.position && !!c.id,
-      );
-      if (posChanges.length === 0) return;
+      const posChanges = changes
+        .getByType("position")
+        .filter((c) => !!c.position && !!c.id);
 
       // Positions stay in ReactFlow state while dragging; they are committed
       // to the store (batch-move) once, on drag stop.
       const changedIds = new Set(posChanges.map((c) => c.id));
       const { getBoundGroup } = useMapStore.getState();
       const startPos = dragStartPos.current;
-      const extraChanges: NodeChange[] = [];
+      const extraChanges: PositionChange[] = [];
       const movedMembers = new Set<string>();
 
       for (const c of posChanges) {
@@ -435,7 +436,8 @@ function MapViewInner() {
         }
       }
 
-      if (extraChanges.length > 0) onNodesChange(extraChanges);
+      if (extraChanges.length > 0) changes.add(extraChanges);
+      onNodesChange(changes);
     },
     [editMode, onNodesChange],
   );
@@ -705,7 +707,7 @@ function MapViewInner() {
           snapGrid={[24, 24]}
           connectionMode={ConnectionMode.Loose}
           fitView
-          fitViewOptions={{ padding: 0.08 }}
+          fitViewOptions={{ padding: "3.7%" }}
           minZoom={0.1}
           maxZoom={3}
         >

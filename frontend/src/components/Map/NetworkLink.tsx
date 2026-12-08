@@ -3,7 +3,7 @@ import {
   getSmoothStepPath,
   getStraightPath,
   getBezierPath,
-  useStore,
+  useViewportStore,
   type EdgeProps,
   EdgeLabelRenderer,
 } from "@xyflow/react";
@@ -101,7 +101,7 @@ function TrafficEdgeComponent({
   const showArrows = arrowStyle !== "none" && !statusStyle;
 
   // Live canvas zoom — used to cull/scale labels that would otherwise smear.
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useViewportStore((s) => s.transform[2]);
 
   const userDashArray = lineStyle === "dashed" ? "6 3"
     : lineStyle === "dotted" ? "2 3"

@@ -99,7 +99,7 @@ export function CanvasSearch() {
   const focusNode = useCallback(
     (node: MapNode) => {
       selectNodes([node.id]);
-      flow.fitView({ nodes: [{ id: node.id }], duration: 400, padding: 0.6, maxZoom: 1.6 });
+      flow.fitView({ nodes: [{ id: node.id }], duration: 400, padding: "18.75%", maxZoom: 1.6 });
     },
     [flow, selectNodes],
   );

@@ -23,7 +23,10 @@ export async function exportMapToPng(
   const padding = 0.12;
   const imageWidth = Math.max(Math.ceil(bounds.width * (1 + padding * 2)), 800);
   const imageHeight = Math.max(Math.ceil(bounds.height * (1 + padding * 2)), 600);
-  const transform = getViewportForBounds(bounds, imageWidth, imageHeight, 0.1, 2, padding);
+  // xyflow 13 reads a bare number as pixels; the old ratio p is p / (2(1+p))
+  // of the image on each side.
+  const margin = `${Math.round((padding / (2 * (1 + padding))) * 10000) / 100}%` as `${number}%`;
+  const transform = getViewportForBounds(bounds, imageWidth, imageHeight, 0.1, 2, margin);
 
   const { toPng } = await import("html-to-image");
   const dataUrl = await toPng(viewportEl, {
