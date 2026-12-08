@@ -180,7 +180,7 @@ export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
         height,
         settings: {
           ...map.settings,
-          refresh_interval: refreshInterval,
+          refresh_interval: Math.min(3600, Math.max(30, Math.round(refreshInterval) || 300)),
           scale_mode: scaleMode,
         },
         visibility,
@@ -290,7 +290,8 @@ export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
                   type="number"
                   value={refreshInterval}
                   onChange={(e) => setRefreshInterval(Number(e.target.value))}
-                  min={5}
+                  min={30}
+                  max={3600}
                   className={inputClass}
                 />
               )}
