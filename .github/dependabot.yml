@@ -4,6 +4,9 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    # Matches the 7-day supply-chain age gate: no PR for a release younger than that.
+    cooldown:
+      default-days: 7
     groups:
       python-deps:
         patterns: ["*"]
@@ -12,6 +15,9 @@ updates:
     directory: /frontend
     schedule:
       interval: weekly
+    # Matches the 7-day supply-chain age gate: no PR for a release younger than that.
+    cooldown:
+      default-days: 7
     groups:
       npm-deps:
         patterns: ["*"]
@@ -49,6 +55,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Matches the 7-day supply-chain age gate: no PR for a release younger than that.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -57,6 +66,8 @@ updates:
     directory: /backend
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     ignore:
       # Python stays on the version prod and CI run (3.12); move all three together.
       - dependency-name: "python"
@@ -66,3 +77,5 @@ updates:
     directory: /frontend
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7

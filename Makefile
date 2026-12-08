@@ -58,4 +58,5 @@ ci: backend-lint backend-typecheck backend-test frontend-lint frontend-typecheck
 # ── Clean ────────────────────────────────────────────
 
 clean:
-	rm -rf frontend/dist/ backend/__pycache__ backend/app/__pycache__ backend/data/
+	# Never removes backend/data/: it holds the SQLite DB (and on prod, its backups).
+	rm -rf frontend/dist/ backend/__pycache__ backend/app/__pycache__

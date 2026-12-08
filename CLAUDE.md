@@ -15,7 +15,7 @@ Python backend, React frontend in `frontend/`.
 ## Key Decisions
 
 - **SQLite** for map configuration (nodes, links, positions) -- simple, no extra service needed.
-- **Observium MySQL** (read-only) for live traffic data (`ports-state` table) and topology discovery (`neighbours` table via CDP/LLDP).
+- **Observium MySQL** (read-only) for live traffic data (`ports` table: rates, status, poll time) and topology discovery (`neighbours` table via CDP/LLDP).
 - **RRD files** for historical graphs -- read via `rrdtool xport` subprocess with strict path validation.
 - **ReactFlow** (@xyflow/react) for interactive map canvas -- supports custom nodes, custom edges, grouping, zoom/pan/touch.
 - **Zustand** for frontend state (not Redux -- simpler for this use case).
@@ -49,7 +49,6 @@ Python backend, React frontend in `frontend/`.
 | `frontend/src/components/Map/TrafficLegend.tsx` | Color scale legend overlay |
 | `frontend/src/components/Map/RightNowBand.tsx` | "Right now" status band (links/devices down, busiest link, data age) |
 | `frontend/src/components/Graph/TrafficGraph.tsx` | Link graph panel: mirror chart (in above / out below), Fit or Capacity scale, peak, stats |
-| `frontend/src/components/Editor/MapEditor.tsx` | Editor sidebar panel |
 | `frontend/src/components/Editor/PropertyPanel.tsx` | Node/link property editor |
 | `frontend/src/components/Editor/NodeProperties.tsx` | Node-specific property fields |
 | `frontend/src/components/Editor/LinkProperties.tsx` | Link-specific property fields |
@@ -132,11 +131,13 @@ gh pr merge <number> --squash --delete-branch
 
 ### Deploy to production (your-server)
 ```bash
-# ALWAYS backup DB first
-ssh your-server 'sudo cp /opt/netmap-ng/backend/data/netmap.db /opt/netmap-ng/backend/data/netmap.db.backup-$(date +%Y%m%d-%H%M%S)'
+# ALWAYS back up the DB first: consistent copy (works with WAL), integrity-checked
+ssh your-server 'cd /opt/netmap-ng/backend/data && ts=$(date +%Y%m%d-%H%M%S) && sudo sqlite3 netmap.db ".backup netmap.db.backup-$ts" && sudo sqlite3 netmap.db.backup-$ts "PRAGMA integrity_check" | grep -qx ok && echo backup ok'
 
-# Pull, build, restart
-ssh your-server 'cd /opt/netmap-ng && sudo -u netmap git checkout -- frontend/tsconfig.tsbuildinfo && sudo -u netmap git pull && cd frontend && sudo -u netmap npm run build && sudo systemctl restart netmap-ng'
+# Pull, install deps, build, restart (deps change with Dependabot merges)
+ssh your-server 'set -e; cd /opt/netmap-ng && sudo -u netmap git pull --ff-only && sudo -u netmap backend/.venv/bin/pip install -q -r backend/requirements.txt && cd frontend && sudo -u netmap npm ci --silent && sudo -u netmap npm run build && sudo systemctl restart netmap-ng'
+
+# Check: / 200, /api/maps 401, /health 200, /auth/login 302, no errors in journalctl -u netmap-ng
 ```
 
 ### Schema migration (new DB columns)
@@ -153,13 +154,6 @@ git push origin v1.2.3
 
 # Or use manual workflow dispatch
 gh workflow run release.yml --repo nextmap-io/netmap-ng -f version=1.2.3
-```
-
-### Seed / recreate the map
-```bash
-# ALWAYS backup first, then use seed script on server
-scp /tmp/seed_final.py your-server:/tmp/
-ssh your-server 'python3.12 /tmp/seed_final.py'
 ```
 
 ## Code Conventions

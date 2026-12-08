@@ -189,7 +189,7 @@ All settings are environment variables; [`.env.example`](.env.example) documents
 |----------|---------|-------------|
 | `APP_SECRET_KEY` | — | **Required.** Session signing key (min. 16 characters). |
 | `APP_BASE_URL` | `http://localhost:8000` | Public URL, used for OAuth callbacks and secure cookies. |
-| `APP_DB_URL` | `sqlite+aiosqlite:///./netmap.db` | Where maps are stored. |
+| `APP_DB_URL` | `sqlite+aiosqlite:///./data/netmap.db` | Where maps are stored. |
 | `AUTH_DISABLED` | `false` | `true` only for local development. |
 | `PUBLIC_INDEX` | `false` | List public maps on `/welcome`. |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Allowed origins. |
