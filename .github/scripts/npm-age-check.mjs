@@ -8,27 +8,48 @@ import { readFileSync } from "node:fs";
 const MIN_AGE_DAYS = Number(process.env.MIN_AGE_DAYS || 7);
 const [basePath, headPath] = process.argv.slice(2);
 
-const load = (p) => {
+const load = (p, { required }) => {
   try {
-    return JSON.parse(readFileSync(p, "utf8")).packages || {};
+    const pkgs = JSON.parse(readFileSync(p, "utf8")).packages;
+    if (pkgs && typeof pkgs === "object") return pkgs;
   } catch {
-    return {};
+    // handled below
   }
+  if (required) {
+    console.log(`::error::Cannot read a lockfileVersion >= 2 "packages" map from ${p}`);
+    process.exit(1);
+  }
+  return {};
 };
-const base = load(basePath);
-const head = load(headPath);
+const base = load(basePath, { required: false });
+const head = load(headPath, { required: true });
 
+let failed = 0;
 const changed = new Map(); // "name@version" -> name
 for (const [path, entry] of Object.entries(head)) {
-  if (!path || !entry.version || entry.link) continue;
-  if (base[path]?.version === entry.version) continue;
+  if (!path || entry.link) continue; // root project / workspace links
+  const prev = base[path];
+  if (
+    prev &&
+    prev.version === entry.version &&
+    prev.resolved === entry.resolved &&
+    prev.integrity === entry.integrity
+  ) {
+    continue;
+  }
   const name = entry.name || path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+  const file = name.slice(name.lastIndexOf("/") + 1);
+  const expected = `https://registry.npmjs.org/${name}/-/${file}-${entry.version}.tgz`;
+  if (!entry.version || entry.resolved !== expected) {
+    console.log(`::error::${path}: not a plain npm registry tarball (resolved=${entry.resolved}, expected ${expected})`);
+    failed++;
+    continue;
+  }
   changed.set(`${name}@${entry.version}`, name);
 }
 
 console.log(`${changed.size} package version(s) added or changed`);
 const times = new Map();
-let failed = 0;
 const now = Date.now();
 
 for (const [spec, name] of changed) {
@@ -48,7 +69,7 @@ for (const [spec, name] of changed) {
     continue;
   }
   const ageDays = (now - Date.parse(published)) / 86_400_000;
-  if (ageDays < MIN_AGE_DAYS) {
+  if (!Number.isFinite(ageDays) || ageDays < MIN_AGE_DAYS) {
     console.log(`::error::${spec} was published ${ageDays.toFixed(1)} days ago (minimum ${MIN_AGE_DAYS})`);
     failed++;
   }
