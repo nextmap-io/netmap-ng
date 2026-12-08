@@ -3,7 +3,8 @@ name: Supply Chain Check
 # Verify dependencies are not too recent (>7 days old) to mitigate
 # supply chain attacks via compromised fresh packages.
 #
-# - npm: checks resolved versions from package-lock.json.
+# - npm: checks every version added or changed in package-lock.json
+#        (transitive ones included), see .github/scripts/npm-age-check.mjs.
 # - pip: checks the version floor (>=, ==, ~=) declared in requirements.txt,
 #        not the latest on PyPI (which would fail unrelated PRs whenever any
 #        listed package publishes a fresh release).
@@ -14,6 +15,9 @@ name: Supply Chain Check
 on:
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   detect-changes:
@@ -30,6 +34,7 @@ jobs:
           filters: |
             npm:
               - 'frontend/package-lock.json'
+              - '.github/scripts/npm-age-check.mjs'
             pip:
               - 'backend/requirements.txt'
 
@@ -38,66 +43,22 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.npm == 'true'
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
 
+      # Every package version added or changed in the lockfile, transitive
+      # ones included, must be at least 7 days old. Fails closed.
       - name: Check for packages published less than 7 days ago
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          echo "Checking npm package publication dates..."
-          MIN_AGE_DAYS=7
-          FAILED=0
-
-          # Extract direct deps from package-lock.json
-          node -e "
-            const lock = require('./package-lock.json');
-            const directDeps = Object.keys({
-              ...(lock.packages?.['']?.dependencies || {}),
-              ...(lock.packages?.['']?.devDependencies || {})
-            });
-            directDeps.forEach(d => console.log(d));
-          " | while read -r pkg; do
-            if [ -z "$pkg" ]; then continue; fi
-
-            VERSION=$(node -e "
-              const lock = require('./package-lock.json');
-              const entry = lock.packages?.['node_modules/$pkg'];
-              if (entry) console.log(entry.version || '');
-            " 2>/dev/null)
-
-            if [ -z "$VERSION" ]; then continue; fi
-
-            PUBLISH_DATE=$(npm view "$pkg@$VERSION" time --json 2>/dev/null | node -e "
-              let d=''; process.stdin.on('data',c=>d+=c); process.stdin.on('end',()=>{
-                try {
-                  const t=JSON.parse(d);
-                  console.log(t['$VERSION'] || '');
-                } catch(e) { console.log(''); }
-              });
-            " 2>/dev/null)
-
-            if [ -z "$PUBLISH_DATE" ]; then continue; fi
-
-            PUBLISH_TS=$(date -d "$PUBLISH_DATE" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%S" "${PUBLISH_DATE%%.*}" +%s 2>/dev/null || echo 0)
-            NOW_TS=$(date +%s)
-            AGE_DAYS=$(( (NOW_TS - PUBLISH_TS) / 86400 ))
-
-            if [ "$AGE_DAYS" -lt "$MIN_AGE_DAYS" ] && [ "$AGE_DAYS" -ge 0 ]; then
-              echo "::error::SUPPLY CHAIN WARNING: $pkg@$VERSION was published only $AGE_DAYS days ago (minimum: $MIN_AGE_DAYS)"
-              FAILED=1
-            fi
-          done
-
-          if [ "$FAILED" = "1" ]; then
-            echo ""
-            echo "::error::One or more packages were published less than $MIN_AGE_DAYS days ago."
-            echo "This could indicate a supply chain attack. Please wait or investigate."
-            exit 1
-          fi
-
-          echo "✓ All direct dependencies are older than $MIN_AGE_DAYS days"
+          git show "origin/${BASE_REF}:frontend/package-lock.json" > "$RUNNER_TEMP/base-lock.json" || echo '{}' > "$RUNNER_TEMP/base-lock.json"
+          node .github/scripts/npm-age-check.mjs "$RUNNER_TEMP/base-lock.json" frontend/package-lock.json
 
   check-pip-package-age:
     name: Check pip package age
@@ -145,7 +106,11 @@ jobs:
               pass
           " 2>/dev/null)
 
-            if [ -z "$UPLOAD_DATE" ]; then continue; fi
+            if [ -z "$UPLOAD_DATE" ]; then
+              echo "::error::Cannot read the upload date of $PKG $VERSION"
+              FAILED=1
+              continue
+            fi
 
             UPLOAD_TS=$(date -d "$UPLOAD_DATE" +%s 2>/dev/null || echo 0)
             NOW_TS=$(date +%s)
