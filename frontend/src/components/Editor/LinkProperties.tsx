@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MapLink, MapNode, LinkType, NodeType, ObserviumPort } from "@/types";
 import { DEFAULT_NODE_WIDTH, DEFAULT_NODE_HEIGHT } from "@/types";
+import { CommitInput } from "./CommitInput";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import { PortPicker } from "./PortPicker";
 import { BLOCK, BLOCK_TITLE, BUTTON_SM, BUTTON_DESTRUCTIVE, COLOR_INPUT, INPUT, LABEL, STACK } from "./ui";
@@ -114,10 +115,11 @@ export function LinkProperties({
         <div className="space-y-2">
           <div>
             <label className={labelClass}>Name</label>
-            <input
+            <CommitInput
               type="text"
+              entityKey={link.id}
               value={link.name}
-              onChange={(e) => onUpdate({ name: e.target.value })}
+              onCommit={(v) => onUpdate({ name: v })}
               className={inputClass}
             />
           </div>
@@ -184,21 +186,23 @@ export function LinkProperties({
         <div className="grid grid-cols-2 gap-2 mt-2">
           <div>
             <label className={labelClass}>Source anchor</label>
-            <input
+            <CommitInput
               type="text"
+              entityKey={link.id}
               value={link.source_anchor ?? ""}
               placeholder="auto"
-              onChange={(e) => onUpdate({ source_anchor: e.target.value || null })}
+              onCommit={(v) => onUpdate({ source_anchor: v || null })}
               className={inputClass}
             />
           </div>
           <div>
             <label className={labelClass}>Target anchor</label>
-            <input
+            <CommitInput
               type="text"
+              entityKey={link.id}
               value={link.target_anchor ?? ""}
               placeholder="auto"
-              onChange={(e) => onUpdate({ target_anchor: e.target.value || null })}
+              onCommit={(v) => onUpdate({ target_anchor: v || null })}
               className={inputClass}
             />
           </div>
@@ -238,14 +242,12 @@ export function LinkProperties({
               <option value="custom">Custom…</option>
             </select>
             {customBandwidth && (
-              <input
+              <CommitInput
                 type="text"
+                entityKey={link.id}
                 value={link.bandwidth_label}
                 placeholder="e.g. 2G, 500M, 1.5T"
-                onChange={(e) => {
-                  const label = e.target.value;
-                  onUpdate({ bandwidth_label: label, bandwidth: parseBandwidth(label) });
-                }}
+                onCommit={(label) => onUpdate({ bandwidth_label: label, bandwidth: parseBandwidth(label) })}
                 className={`${inputClass} mt-1.5`}
               />
             )}
@@ -441,21 +443,25 @@ export function LinkProperties({
               {viaPoints.map((p, i) => (
                 <div key={i} className="flex items-center gap-1.5">
                   <span className="text-sm text-muted-foreground w-4">{i + 1}</span>
-                  <input
+                  <CommitInput
                     type="number"
-                    value={Math.round(p.x)}
-                    onChange={(e) => {
-                      const next = viaPoints.map((q, j) => (j === i ? { ...q, x: Number(e.target.value) } : q));
+                    entityKey={`${link.id}:${i}`}
+                    value={String(Math.round(p.x))}
+                    onCommit={(v) => {
+                      if (v === "" || !Number.isFinite(Number(v))) return;
+                      const next = viaPoints.map((q, j) => (j === i ? { ...q, x: Number(v) } : q));
                       onUpdate({ via_points: next });
                     }}
                     className={`${inputClass} w-20`}
                     title="X"
                   />
-                  <input
+                  <CommitInput
                     type="number"
-                    value={Math.round(p.y)}
-                    onChange={(e) => {
-                      const next = viaPoints.map((q, j) => (j === i ? { ...q, y: Number(e.target.value) } : q));
+                    entityKey={`${link.id}:${i}`}
+                    value={String(Math.round(p.y))}
+                    onCommit={(v) => {
+                      if (v === "" || !Number.isFinite(Number(v))) return;
+                      const next = viaPoints.map((q, j) => (j === i ? { ...q, y: Number(v) } : q));
                       onUpdate({ via_points: next });
                     }}
                     className={`${inputClass} w-20`}
@@ -504,24 +510,22 @@ export function LinkProperties({
         <div className="space-y-2">
           <div>
             <label className={labelClass}>In URL</label>
-            <input
+            <CommitInput
               type="text"
+              entityKey={link.id}
               value={link.info_url_in ?? ""}
-              onChange={(e) =>
-                onUpdate({ info_url_in: e.target.value || null })
-              }
+              onCommit={(v) => onUpdate({ info_url_in: v || null })}
               className={inputClass}
               placeholder="https://..."
             />
           </div>
           <div>
             <label className={labelClass}>Out URL</label>
-            <input
+            <CommitInput
               type="text"
+              entityKey={link.id}
               value={link.info_url_out ?? ""}
-              onChange={(e) =>
-                onUpdate({ info_url_out: e.target.value || null })
-              }
+              onCommit={(v) => onUpdate({ info_url_out: v || null })}
               className={inputClass}
               placeholder="https://..."
             />

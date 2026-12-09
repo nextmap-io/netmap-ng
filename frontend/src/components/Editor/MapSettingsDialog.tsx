@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "@/api/client";
 import { useMapStore } from "@/hooks/useMapStore";
+import { useDialogKeys } from "@/hooks/useDialogKeys";
 import { useTheme } from "@/hooks/useTheme";
 import type { ScaleBand } from "@/types";
 import { COLOR_TOKENS, isColorToken, resolveColor } from "@/utils/scaleColor";
@@ -49,7 +50,10 @@ function toHex(color: string): string {
 const CHECKBOX_STYLE = { accentColor: "var(--color-foreground)" };
 
 export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
-  const { map, loadMap } = useMapStore();
+  const map = useMapStore((s) => s.map);
+  const loadMap = useMapStore((s) => s.loadMap);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogKeys(open && !!map, onClose, dialogRef);
   // Swatches resolve "@tokens" against the painted theme: re-render on change.
   const { resolvedTheme } = useTheme();
 
@@ -176,7 +180,7 @@ export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
         height,
         settings: {
           ...map.settings,
-          refresh_interval: refreshInterval,
+          refresh_interval: Math.min(3600, Math.max(30, Math.round(refreshInterval) || 300)),
           scale_mode: scaleMode,
         },
         visibility,
@@ -201,10 +205,12 @@ export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
   return (
     <div role="presentation" className={BACKDROP} onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="map-settings-title"
-        className={`${SURFACE} w-full max-w-xl max-h-[90vh] overflow-y-auto p-4`}
+        tabIndex={-1}
+        className={`${SURFACE} w-full max-w-xl max-h-[90vh] overflow-y-auto p-4 outline-none`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -284,7 +290,8 @@ export function MapSettingsDialog({ open, onClose }: MapSettingsDialogProps) {
                   type="number"
                   value={refreshInterval}
                   onChange={(e) => setRefreshInterval(Number(e.target.value))}
-                  min={5}
+                  min={30}
+                  max={3600}
                   className={inputClass}
                 />
               )}

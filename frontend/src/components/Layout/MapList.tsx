@@ -1,7 +1,9 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/api/client";
+import { toast } from "@/hooks/useToast";
 import type { MapSummary } from "@/types";
+import { ToastViewport } from "./Toast";
 
 const VISIBILITY_LABEL: Record<string, string> = {
   private: "Private",
@@ -44,8 +46,12 @@ export function MapList() {
   const createMap = async () => {
     const name = prompt("Map name:");
     if (!name?.trim()) return;
-    const result = await api.createMap({ name: name.trim() });
-    setMaps((prev) => [{ id: result.id, name: name.trim(), description: "", updated_at: new Date().toISOString() }, ...prev]);
+    try {
+      const result = await api.createMap({ name: name.trim() });
+      setMaps((prev) => [{ id: result.id, name: name.trim(), description: "", updated_at: new Date().toISOString() }, ...prev]);
+    } catch (e) {
+      toast.fromError(e, "Failed to create map");
+    }
   };
 
   const duplicateMap = useCallback(async (mapId: string) => {
@@ -185,6 +191,7 @@ export function MapList() {
           </tbody>
         </table>
       )}
+      <ToastViewport />
     </div>
   );
 }

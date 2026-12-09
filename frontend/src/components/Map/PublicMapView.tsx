@@ -23,9 +23,17 @@ import { TrafficLegend } from "./TrafficLegend";
 import { RightNowBand } from "./RightNowBand";
 import { canvasColors, useThemeKey } from "./canvasTheme";
 import { TrafficGraphPanel } from "../Graph/TrafficGraph";
+import { GraphBoundary } from "../Graph/GraphBoundary";
 import { NotFound } from "../Layout/NotFound";
+import { ErrorBoundary } from "../Layout/ErrorBoundary";
+import { BUTTON } from "../Editor/ui";
+import { useBackoffRetry } from "@/hooks/useBackoffRetry";
+import { STRUCTURE_REFRESH_MS, STRUCTURE_REFRESH_POLLS, onWake, pollTimeoutMs, refreshMs } from "@/utils/polling";
 import type { NetmapData, MapNode, NodeStatusData, TrafficData } from "@/types";
 import { buildEdges, computeLinkHandles, computeUsedHandles } from "@/utils/buildEdges";
+
+/** Wallboards: a crashed canvas reloads the page by itself after this long. */
+const CANVAS_AUTO_RELOAD_MS = 5 * 60_000;
 
 const nodeTypes = { network: NetworkNode, group: GroupNode, label: LabelNode };
 const edgeTypes = { traffic: TrafficEdge };
@@ -85,30 +93,79 @@ function PublicMapInner() {
   const errorStatus = current?.errorStatus ?? null;
   const loading = !!token && current === null;
 
+  // Bumped to re-run the load after a failure (backoff retry below).
+  const [loadNonce, setLoadNonce] = useState(0);
+
   useEffect(() => {
     if (!token) return;
     let interval: ReturnType<typeof setInterval> | undefined;
+    let stopWake: (() => void) | undefined;
     let cancelled = false;
+    // In-flight poll requests: aborted on the next cycle, on timeout and on unmount.
+    let pollAbort: AbortController | null = null;
     api.getPublicMap(token)
       .then((data) => {
         if (cancelled) return;
         setLoaded({ token, map: data, error: null, errorStatus: null });
+        // Sanitized: a NaN/invalid setting falls back to 300 s, floor 30 s.
+        const intervalMs = refreshMs(data.settings?.refresh_interval);
+        let pollsSinceRefresh = 0;
+        let lastStructureRefresh = Date.now();
+
+        // Wallboard: pick up edits made to the map (structure, settings).
+        const maybeRefreshStructure = () => {
+          pollsSinceRefresh += 1;
+          if (
+            pollsSinceRefresh < STRUCTURE_REFRESH_POLLS &&
+            Date.now() - lastStructureRefresh < STRUCTURE_REFRESH_MS
+          ) return;
+          pollsSinceRefresh = 0;
+          lastStructureRefresh = Date.now();
+          api.getPublicMap(token)
+            .then((fresh) => {
+              if (cancelled) return;
+              setLoaded({ token, map: fresh, error: null, errorStatus: null });
+              // New refresh interval: restart the poll (the map stays on screen).
+              if (refreshMs(fresh.settings?.refresh_interval) !== intervalMs) setLoadNonce((n) => n + 1);
+            })
+            .catch(() => {}); // Next round; the live poll reports outages.
+        };
+
         const fetchTraffic = () => {
-          api.getPublicTraffic(token)
+          pollAbort?.abort();
+          const controller = new AbortController();
+          pollAbort = controller;
+          // A hung request is abandoned before the next cycle and reported.
+          let timedOut = false;
+          const timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, pollTimeoutMs(intervalMs));
+          api.getPublicTraffic(token, controller.signal)
             .then((t) => {
               if (cancelled) return;
               setTraffic(t);
               setLastPoll(Date.now());
               setTrafficFailed(false);
+              maybeRefreshStructure();
             })
-            .catch(() => { if (!cancelled) setTrafficFailed(true); });
+            .catch((e: unknown) => {
+              if (cancelled) return;
+              // Superseded by a newer cycle: not a failure.
+              if (e instanceof DOMException && e.name === "AbortError" && !timedOut) return;
+              setTrafficFailed(true);
+            })
+            .finally(() => clearTimeout(timer));
           // Older backends have no nodes-status route (404): just no status.
-          api.getPublicNodeStatus(token)
+          api.getPublicNodeStatus(token, controller.signal)
             .then((ns) => { if (!cancelled) setNodeStatus(ns); })
             .catch(() => {});
         };
         fetchTraffic();
-        interval = setInterval(fetchTraffic, Math.max((data.settings?.refresh_interval ?? 300) * 1000, 30000));
+        interval = setInterval(fetchTraffic, intervalMs);
+        // Back from a sleeping tab / network drop: refresh now (fetchTraffic
+        // aborts any request still in flight).
+        stopWake = onWake(fetchTraffic);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -119,8 +176,16 @@ function PublicMapInner() {
     return () => {
       cancelled = true;
       if (interval) clearInterval(interval);
+      stopWake?.();
+      pollAbort?.abort();
     };
-  }, [token]);
+  }, [token, loadNonce]);
+
+  // Only a 404 means "revoked"; anything else (network, 5xx) is retried with
+  // backoff, and right away when the tab wakes up or the network returns.
+  const loadFailed = !!error && errorStatus !== 404;
+  const retryLoad = useCallback(() => setLoadNonce((n) => n + 1), []);
+  const { delayMs: retryDelayMs, retryNow } = useBackoffRetry(loadFailed, !!map, retryLoad);
 
   const scales = useMemo(() => map?.scales?.default ?? [], [map]);
 
@@ -167,7 +232,7 @@ function PublicMapInner() {
     );
   }
 
-  if (errorStatus === 404 || (!loading && !map)) {
+  if (errorStatus === 404) {
     return (
       <NotFound
         title="404"
@@ -183,8 +248,13 @@ function PublicMapInner() {
     return (
       <div className="flex items-center justify-center h-screen bg-background px-4">
         <div className="max-w-sm text-center">
-          <p className="text-base text-foreground mb-1">This map isn't available.</p>
-          <p className="text-sm text-muted-foreground">{error || "Not found"}</p>
+          <p className="text-base text-foreground mb-1">Couldn't load this map.</p>
+          <p className="text-sm text-muted-foreground">
+            Trying again by itself (next attempt within {Math.round(retryDelayMs / 1000)} s).
+          </p>
+          <button type="button" onClick={retryNow} className={`${BUTTON} mt-3`}>
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -248,6 +318,12 @@ function PublicMapInner() {
       />
 
       <div className="flex-1 min-h-0 relative" style={{ touchAction: "none" }}>
+        <ErrorBoundary
+          area="the map canvas"
+          resetKey={token}
+          autoReloadMs={CANVAS_AUTO_RELOAD_MS}
+          className="absolute inset-0 flex items-center justify-center bg-background px-4"
+        >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -282,13 +358,16 @@ function PublicMapInner() {
             maskColor={colors.mask}
           />
         </ReactFlow>
+        </ErrorBoundary>
         <TrafficLegend scales={scales} />
         {selectedLink && (
-          <TrafficGraphPanel
-            link={selectedLink}
-            fetcher={historyFetcher}
-            onClose={() => setSelectedLinkId(null)}
-          />
+          <GraphBoundary resetKey={selectedLink.id} onClose={() => setSelectedLinkId(null)}>
+            <TrafficGraphPanel
+              link={selectedLink}
+              fetcher={historyFetcher}
+              onClose={() => setSelectedLinkId(null)}
+            />
+          </GraphBoundary>
         )}
       </div>
     </div>

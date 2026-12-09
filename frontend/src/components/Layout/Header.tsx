@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMapStore } from "@/hooks/useMapStore";
 import { useTheme, type Theme } from "@/hooks/useTheme";
+import { refreshMs } from "@/utils/polling";
 
 const THEME_LABEL: Record<Theme, string> = {
   system: "System",
@@ -65,7 +66,8 @@ type Health = { tone: "ok" | "watch" | "incident"; word: string; detail: string 
  * poll older than two refresh intervals is a watch.
  */
 function useHealth(): Health {
-  const map = useMapStore((s) => s.map);
+  const hasMap = useMapStore((s) => s.map !== null);
+  const refreshInterval = useMapStore((s) => s.map?.settings?.refresh_interval);
   const trafficError = useMapStore((s) => s.trafficError);
   const lastTrafficAt = useMapStore((s) => s.lastTrafficAt);
   const [now, setNow] = useState(() => Date.now());
@@ -75,7 +77,7 @@ function useHealth(): Health {
     return () => clearInterval(t);
   }, []);
 
-  if (!map) {
+  if (!hasMap) {
     return { tone: "ok", word: "Live", detail: "Connected. Traffic health is shown when a map is open." };
   }
   if (trafficError) {
@@ -85,7 +87,7 @@ function useHealth(): Health {
       detail: "The last live traffic poll failed; the map shows the last known values.",
     };
   }
-  const interval = Math.max((map.settings?.refresh_interval ?? 300) * 1000, 30000);
+  const interval = refreshMs(refreshInterval);
   if (lastTrafficAt !== null && now - lastTrafficAt > interval * 2) {
     const minutes = Math.round((now - lastTrafficAt) / 60000);
     return {
@@ -116,7 +118,9 @@ const WORD: Record<Health["tone"], string> = {
 };
 
 export function Header() {
-  const { map, editMode, setEditMode } = useMapStore();
+  const mapName = useMapStore((s) => s.map?.name ?? null);
+  const editMode = useMapStore((s) => s.editMode);
+  const setEditMode = useMapStore((s) => s.setEditMode);
   const { pathname } = useLocation();
   const health = useHealth();
   const onMaps = pathname === "/";
@@ -143,12 +147,12 @@ export function Header() {
           >
             Maps
           </Link>
-          {map && (
+          {mapName !== null && (
             <span
               className="py-1 text-foreground underline decoration-foreground decoration-1 underline-offset-[6px] truncate hidden sm:block"
               aria-current="page"
             >
-              {map.name}
+              {mapName}
             </span>
           )}
         </nav>
@@ -161,7 +165,7 @@ export function Header() {
           <span className="sr-only">{health.detail}</span>
         </span>
 
-        {map && (
+        {mapName !== null && (
           <button
             type="button"
             onClick={() => setEditMode(!editMode)}

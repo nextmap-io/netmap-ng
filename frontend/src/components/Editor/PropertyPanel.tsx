@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useMapStore } from "@/hooks/useMapStore";
 import { NodeProperties } from "./NodeProperties";
 import { LinkProperties } from "./LinkProperties";
 import { BulkNodeProperties, BulkLinkProperties } from "./BulkProperties";
 
 export function PropertyPanel() {
+  // Narrow selection: no re-render on traffic polls, undo stacks, search…
   const { map, editMode, selectedNodeId, selectedLinkId, selectedNodeIds, selectedLinkIds, clearSelection, updateNodeField, updateLinkField, bulkUpdateNodes, bulkUpdateLinks, deleteNode, deleteLink, saving, lastSaved } =
-    useMapStore();
+    useMapStore(
+      useShallow((s) => ({
+        map: s.map,
+        editMode: s.editMode,
+        selectedNodeId: s.selectedNodeId,
+        selectedLinkId: s.selectedLinkId,
+        selectedNodeIds: s.selectedNodeIds,
+        selectedLinkIds: s.selectedLinkIds,
+        clearSelection: s.clearSelection,
+        updateNodeField: s.updateNodeField,
+        updateLinkField: s.updateLinkField,
+        bulkUpdateNodes: s.bulkUpdateNodes,
+        bulkUpdateLinks: s.bulkUpdateLinks,
+        deleteNode: s.deleteNode,
+        deleteLink: s.deleteLink,
+        saving: s.saving,
+        lastSaved: s.lastSaved,
+      })),
+    );
 
   const multiNodes = selectedNodeIds.length >= 2;
   const multiLinks = selectedLinkIds.length >= 2;

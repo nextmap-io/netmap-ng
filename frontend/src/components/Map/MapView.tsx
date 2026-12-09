@@ -37,6 +37,11 @@ import { DeleteConfirmDialog } from "../Editor/DeleteConfirmDialog";
 import { ToastViewport } from "../Layout/Toast";
 import { NotFound } from "../Layout/NotFound";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
+import { ErrorBoundary } from "../Layout/ErrorBoundary";
+import { SessionBanner } from "../Layout/SessionBanner";
+import { GraphBoundary } from "../Graph/GraphBoundary";
+import { BUTTON } from "../Editor/ui";
+import { useBackoffRetry } from "@/hooks/useBackoffRetry";
 import type { MapNode, MapLink, NodeType } from "@/types";
 import { buildEdges, computeLinkHandles, computeUsedHandles } from "@/utils/buildEdges";
 import { importOrReload } from "@/utils/staleChunk";
@@ -130,6 +135,14 @@ function isInputFocused(): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || (el as HTMLElement).isContentEditable;
 }
 
+/** Focus is inside a modal dialog: it owns the keyboard, not the canvas shortcuts. */
+function isInDialog(): boolean {
+  return !!document.activeElement?.closest('[role="dialog"]');
+}
+
+/** Wallboards: a crashed canvas reloads the page by itself after this long. */
+const CANVAS_AUTO_RELOAD_MS = 5 * 60_000;
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 interface PendingDelete {
@@ -217,8 +230,15 @@ function MapViewInner() {
   useEffect(() => {
     if (!editMode) return;
     const handler = (e: KeyboardEvent) => {
-      // The delete confirmation dialog owns the keyboard while open.
-      if (pendingDeleteRef.current) return;
+      // The shortcuts overlay (itself a dialog) is closed by this handler.
+      if (showShortcutsRef.current && (e.key === "Escape" || e.key === "?")) {
+        e.preventDefault();
+        setShowShortcuts(false);
+        return;
+      }
+      // The delete confirmation dialog owns the keyboard while open, as does
+      // any other dialog holding the focus (map settings, link creation).
+      if (pendingDeleteRef.current || isInDialog()) return;
 
       // Delete / Backspace — confirm, then delete the whole selection at once
       if ((e.key === "Delete" || e.key === "Backspace") && !isInputFocused()) {
@@ -318,6 +338,31 @@ function MapViewInner() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [editMode, clearSelection, selectNodes, undo, redo, refreshMap]);
+
+  // View mode: Escape closes the graph panel / node panel.
+  useEffect(() => {
+    if (editMode) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || isInDialog()) return;
+      setSelectedEdgeId(null);
+      setPanelNodeId(null);
+      selectLink(null);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [editMode, selectLink]);
+
+  // A failed load (network, 5xx) is retried with backoff; 401/403/404 are not.
+  const loadFailed =
+    !!error && !loading && errorStatus !== 401 && errorStatus !== 403 && errorStatus !== 404;
+  const retryLoad = useCallback(() => {
+    if (mapId) loadMap(mapId, { reset: true });
+  }, [mapId, loadMap]);
+  const { delayMs: retryDelayMs, retryNow } = useBackoffRetry(
+    loadFailed,
+    !!map && !error && !loading,
+    retryLoad,
+  );
 
   // Handles depend only on committed (store) positions, so they are computed
   // once per map change — not on every drag frame.
@@ -633,7 +678,14 @@ function MapViewInner() {
       <div className="flex items-center justify-center h-[calc(100vh-48px)] bg-background px-4">
         <div className="max-w-sm text-center">
           <p className="text-base text-foreground mb-1">Couldn't load this map.</p>
-          <p className="text-sm text-muted-foreground">Check your connection and try again.</p>
+          <p className="text-sm text-muted-foreground">
+            {loadFailed
+              ? `Trying again by itself (next attempt within ${Math.round(retryDelayMs / 1000)} s).`
+              : error}
+          </p>
+          <button type="button" onClick={retryNow} className={`${BUTTON} mt-3`}>
+            Retry
+          </button>
         </div>
       </div>
     );
@@ -660,6 +712,7 @@ function MapViewInner() {
   return (
     <div className="h-[calc(100vh-48px)] relative bg-background flex">
       <div className="flex-1 min-w-0 flex flex-col">
+      <SessionBanner />
       <RightNowBand
         nodes={map.nodes}
         links={map.links}
@@ -673,6 +726,12 @@ function MapViewInner() {
         className={panelOpen ? "md:pr-76" : ""}
       />
       <div className={`flex-1 min-h-0 relative${editMode ? " edit-mode" : ""}`} style={{ touchAction: "none" }}>
+        <ErrorBoundary
+          area="the map canvas"
+          resetKey={map.id}
+          autoReloadMs={CANVAS_AUTO_RELOAD_MS}
+          className="absolute inset-0 flex items-center justify-center bg-background px-4"
+        >
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -725,6 +784,7 @@ function MapViewInner() {
             maskColor={colors.mask}
           />
         </ReactFlow>
+        </ErrorBoundary>
         <TrafficLegend scales={scales} />
         <CanvasSearch />
 
@@ -732,10 +792,15 @@ function MapViewInner() {
             "Right now" band above the canvas. */}
 
         {editMode && (
-          <Suspense fallback={null}>
-            <EditorToolbox />
-            <EditorToolbar />
-          </Suspense>
+          <ErrorBoundary
+            area="the editor toolbar"
+            className="absolute top-3 left-3 z-20 max-w-xs rounded border border-border bg-card p-3"
+          >
+            <Suspense fallback={null}>
+              <EditorToolbox />
+              <EditorToolbar />
+            </Suspense>
+          </ErrorBoundary>
         )}
         {editMode && (
           <ShortcutsOverlay open={showShortcuts} onClose={() => setShowShortcuts(false)} />
@@ -770,21 +835,34 @@ function MapViewInner() {
         )}
 
         {selectedLink && (
-          <TrafficGraphPanel
-            link={selectedLink}
-            live={traffic[selectedLink.id]}
+          <GraphBoundary
+            resetKey={selectedLink.id}
             onClose={() => {
               setSelectedEdgeId(null);
               selectLink(null);
             }}
-          />
+          >
+            <TrafficGraphPanel
+              link={selectedLink}
+              live={traffic[selectedLink.id]}
+              onClose={() => {
+                setSelectedEdgeId(null);
+                selectLink(null);
+              }}
+            />
+          </GraphBoundary>
         )}
       </div>
       </div>
       {editMode && (
-        <Suspense fallback={null}>
-          <PropertyPanel />
-        </Suspense>
+        <ErrorBoundary
+          area="the property panel"
+          className="fixed top-12 right-0 z-30 w-72 max-w-full h-[calc(100vh-48px)] bg-card border-l border-border p-3"
+        >
+          <Suspense fallback={null}>
+            <PropertyPanel />
+          </Suspense>
+        </ErrorBoundary>
       )}
       <DeleteConfirmDialog
         open={pendingDelete !== null}
@@ -799,9 +877,19 @@ function MapViewInner() {
 }
 
 export function MapView() {
+  const { mapId } = useParams<{ mapId: string }>();
   return (
     <ReactFlowProvider>
-      <MapViewInner />
+      {/* Catches what the canvas boundary can't (this view's own render and
+          memos), keeping the header up; another map clears it. */}
+      <ErrorBoundary
+        area="the map view"
+        resetKey={mapId}
+        autoReloadMs={CANVAS_AUTO_RELOAD_MS}
+        className="h-[calc(100vh-48px)] flex items-center justify-center bg-background px-4"
+      >
+        <MapViewInner />
+      </ErrorBoundary>
     </ReactFlowProvider>
   );
 }
