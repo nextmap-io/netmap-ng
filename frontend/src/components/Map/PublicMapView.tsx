@@ -264,7 +264,7 @@ function PublicMapInner() {
           zoomOnScroll
           preventScrolling
           fitView
-          fitViewOptions={{ padding: 0.08 }}
+          fitViewOptions={{ padding: "3.7%" }}
           minZoom={0.1}
           maxZoom={3}
         >
