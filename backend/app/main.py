@@ -1,8 +1,14 @@
+import asyncio
 import logging
+import math
+import shutil
 from contextlib import asynccontextmanager
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -10,7 +16,9 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import get_settings
-from app.models.database import init_db, run_data_migrations
+from sqlalchemy import text
+
+from app.models.database import engine, init_db, run_data_migrations
 from app.auth.oauth import router as auth_router, setup_oauth
 from app.api.maps import router as maps_router
 from app.api.nodes import router as nodes_router
@@ -166,20 +174,50 @@ async def security_headers(request: Request, call_next):
 # Audit logging middleware
 @app.middleware("http")
 async def audit_log(request: Request, call_next):
-    response = await call_next(request)
-    # Log write operations
-    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-        session = request.scope.get("session", {})
-        user = session.get("user", {})
-        email = user.get("email", "anonymous")
-        logger.info(
-            "AUDIT %s %s %s -> %s",
-            email,
-            request.method,
-            request.url.path,
-            response.status_code,
-        )
-    return response
+    # Log write operations, failed ones included: an exception escaping the
+    # handler is logged as 500 (what the client gets). A cancelled request
+    # (client gone) is not logged as a failure.
+    status: int | None = None
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    except Exception:
+        status = 500
+        raise
+    finally:
+        if status is not None and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            session = request.scope.get("session", {})
+            user = session.get("user", {})
+            email = user.get("email", "anonymous")
+            logger.info(
+                "AUDIT %s %s %s -> %s",
+                email,
+                request.method,
+                request.url.path,
+                status,
+            )
+
+
+def _json_safe(value: Any) -> Any:
+    """Replace NaN/Infinity (not valid JSON) by their string form."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    """FastAPI's default 422, but a NaN in the rejected input (json.loads
+    accepts a bare NaN) no longer turns the 422 into a 500."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
 
 
 # OAuth setup
@@ -196,4 +234,45 @@ app.include_router(public_router)
 
 @app.get("/health")
 async def health():
+    """Liveness: the process answers."""
     return {"status": "ok"}
+
+
+READY_OBSERVIUM_TIMEOUT_SECONDS = 2.0
+
+
+async def _observium_ready() -> str:
+    """ "ok" or "unavailable"; never raises, never waits more than 2 s."""
+    try:
+        async with asyncio.timeout(READY_OBSERVIUM_TIMEOUT_SECONDS):
+            async with observium.get_observium_db() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("SELECT 1")
+                    await cur.fetchone()
+    except Exception:
+        # Already logged once per outage by the Observium layer.
+        return "unavailable"
+    return "ok"
+
+
+@app.get("/health/ready")
+async def health_ready():
+    """Readiness: 503 only if the app's own database is unusable.
+
+    Observium and rrdtool are reported, not required: without them maps still
+    load (traffic shows as unavailable). No hostnames or error texts exposed.
+    """
+    sqlite_ok = True
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        sqlite_ok = False
+        logger.warning("Readiness: app database check failed (%s)", type(exc).__name__)
+    body = {
+        "status": "ok" if sqlite_ok else "error",
+        "sqlite": "ok" if sqlite_ok else "error",
+        "rrdtool": shutil.which("rrdtool") is not None,
+        "observium": await _observium_ready(),
+    }
+    return JSONResponse(body, status_code=200 if sqlite_ok else 503)

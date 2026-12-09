@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models import Map, Node, Link, get_db
 from app.auth.oauth import get_current_user
@@ -20,13 +20,31 @@ class MapCreate(BaseModel):
     height: int = Field(1080, ge=100, le=10000)
 
 
+class MapSettings(BaseModel):
+    """Map display settings. Unknown keys are kept as-is (the frontend owns
+    them); only the ones the backend relies on are typed."""
+
+    model_config = ConfigDict(extra="allow")
+
+    # Poll period in seconds. Strict: no "300" strings, floats, NaN or bools.
+    refresh_interval: int | None = Field(None, strict=True, ge=30, le=3600)
+
+    @field_validator("refresh_interval", mode="before")
+    @classmethod
+    def _no_explicit_null(cls, value: object) -> object:
+        # Absent is fine; an explicit null (JSON.stringify(NaN)) is not.
+        if value is None:
+            raise ValueError("refresh_interval must be an integer")
+        return value
+
+
 class MapUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=255)
     description: str | None = Field(None, max_length=2000)
     width: int | None = Field(None, ge=100, le=10000)
     height: int | None = Field(None, ge=100, le=10000)
     scales: dict | None = None
-    settings: dict | None = None
+    settings: MapSettings | None = None
     visibility: Literal["private", "internal", "public"] | None = None
     public_settings: dict | None = None
 
@@ -132,7 +150,11 @@ async def update_map(
     m = result.scalar_one_or_none()
     if not m:
         raise HTTPException(404, "Map not found")
-    for field, value in data.model_dump(exclude_none=True).items():
+    updates = data.model_dump(exclude_none=True, exclude={"settings"})
+    if data.settings is not None:
+        # Stored as sent: unknown keys and their null values included.
+        updates["settings"] = data.settings.model_dump(exclude_unset=True)
+    for field, value in updates.items():
         setattr(m, field, value)
     if data.visibility is not None and data.visibility != "public":
         # Leaving "public" revokes the link, as DELETE /share does, so an old

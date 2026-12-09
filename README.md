@@ -200,6 +200,7 @@ All settings are environment variables; [`.env.example`](.env.example) documents
 | `OAUTH_EDITOR_ROLE`, `OAUTH_ADMIN_ROLE` | — | Role values for editors and admins. Empty editor role: every signed-in user can edit. Empty admin role: nobody is admin. |
 | `OBSERVIUM_DB_HOST`, `OBSERVIUM_DB_PORT` | —, `3306` | Observium MySQL server. |
 | `OBSERVIUM_DB_USER`, `OBSERVIUM_DB_PASSWORD`, `OBSERVIUM_DB_NAME` | —, —, `observium` | Read-only credentials. |
+| `OBSERVIUM_QUERY_TIMEOUT` | `10` | Seconds per Observium query before the API answers 503 "Observium unavailable". |
 | `OBSERVIUM_RRD_PATH` | `/opt/observium/rrd` | Observium RRD directory. |
 
 ## Security

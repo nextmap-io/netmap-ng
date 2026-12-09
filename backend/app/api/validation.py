@@ -14,3 +14,7 @@ def _validate_http_url(value: str) -> str:
 
 
 SafeHttpUrl = Annotated[str, AfterValidator(_validate_http_url)]
+
+# Observium ids are MySQL INT columns; the bound also keeps out values that
+# overflow SQLite's 64-bit integers (a 500 on write).
+OBSERVIUM_ID_MAX = 2**31 - 1

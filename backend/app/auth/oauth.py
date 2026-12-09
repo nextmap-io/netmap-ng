@@ -1,9 +1,9 @@
 import logging
 
-from authlib.integrations.starlette_client import OAuth
+from authlib.integrations.starlette_client import OAuth, OAuthError
 from starlette.requests import Request
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.config import Settings, get_settings
 
@@ -89,16 +89,49 @@ async def login(request: Request):
     return await oauth.provider.authorize_redirect(request, redirect_uri)
 
 
+_LOGIN_RETRY_KEY = "login_retry"
+_SESSION_COOKIE = "session"  # SessionMiddleware's default cookie name
+
+_LOGIN_FAILED_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign-in failed</title></head>
+<body style="font-family:sans-serif;max-width:32rem;margin:4rem auto">
+<h1>Sign-in failed</h1>
+<p>The identity provider's response could not be verified (an expired or
+already used sign-in link, or blocked cookies).</p>
+<p><a href="/auth/login">Sign in again</a></p>
+</body></html>"""
+
+
 @router.get("/callback")
 async def callback(request: Request):
     logger.info("OAuth callback - session keys: %s", list(request.session.keys()))
     try:
         token = await oauth.provider.authorize_access_token(request)
+    except OAuthError as e:
+        # Stale/replayed callback, state mismatch (two tabs, back button),
+        # denied consent... Not a server error: retry the login once, and if
+        # it fails again (or the session cookie is not coming back, which
+        # would make every retry fail) show a page instead of looping.
+        logger.warning(
+            "OAuth callback rejected: %s",
+            (e.error or type(e).__name__)[:200],
+        )
+        can_retry = (
+            _SESSION_COOKIE in request.cookies
+            and _LOGIN_RETRY_KEY not in request.session
+        )
+        if can_retry:
+            request.session[_LOGIN_RETRY_KEY] = True
+            return RedirectResponse(url="/auth/login", status_code=302)
+        request.session.pop(_LOGIN_RETRY_KEY, None)
+        return HTMLResponse(_LOGIN_FAILED_PAGE, status_code=400)
     except Exception as e:
+        # IdP unreachable, invalid token response...: a real server error.
         logger.error(
             "OAuth callback error: %s - session has %d keys", e, len(request.session)
         )
         raise
+    request.session.pop(_LOGIN_RETRY_KEY, None)
     userinfo = token.get("userinfo")
     if not userinfo:
         userinfo = await oauth.provider.userinfo(token=token)

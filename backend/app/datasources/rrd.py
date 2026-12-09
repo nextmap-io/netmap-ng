@@ -78,12 +78,27 @@ def _point(value: Any) -> float | None:
 # Cap concurrent rrdtool processes: history is reachable from public maps
 # (show_graph), and each xport can run for up to RRD_TIMEOUT_SECONDS.
 _RRDTOOL_CONCURRENCY = asyncio.Semaphore(4)
+# Max wait for a free slot: under load, answer "no data" rather than queue
+# requests (and their workers) behind several 30 s runs.
+RRD_QUEUE_TIMEOUT_SECONDS = 5.0
 
 
 async def _run_rrdtool(cmd: list[str]) -> str | None:
     """Run rrdtool without blocking the event loop; None on failure/timeout."""
-    async with _RRDTOOL_CONCURRENCY:
+    semaphore = _RRDTOOL_CONCURRENCY
+    try:
+        async with asyncio.timeout(RRD_QUEUE_TIMEOUT_SECONDS):
+            await semaphore.acquire()
+    except TimeoutError:
+        logger.warning(
+            "rrdtool busy: no free slot after %ss, returning empty history",
+            RRD_QUEUE_TIMEOUT_SECONDS,
+        )
+        return None
+    try:
         return await _run_rrdtool_unbounded(cmd)
+    finally:
+        semaphore.release()
 
 
 async def _run_rrdtool_unbounded(cmd: list[str]) -> str | None:
