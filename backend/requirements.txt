@@ -6,7 +6,7 @@ sqlalchemy[asyncio]==2.1.9
 aiosqlite==0.22.1
 asyncmy==0.2.18
 python-dotenv==1.2.4
-authlib==1.9.10
+authlib==1.9.11
 httpx==0.29.0
 itsdangerous==2.2.0
 pydantic==2.14.4
