@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",
-    "@xyflow/react": "^13.0.3",
+    "@xyflow/react": "^13.1.0",
     "clsx": "^2.1.1",
     "elkjs": "^0.12.2",
     "html-to-image": "^1.11.13",
