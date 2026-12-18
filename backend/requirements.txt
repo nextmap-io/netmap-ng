@@ -1,10 +1,10 @@
 # Exact pins: reproducible installs, and the CI pip-age supply-chain gate only
 # evaluates pinned versions. Dependabot bumps these (python-deps group).
-fastapi==0.165.1
+fastapi==0.167.0
 uvicorn[standard]==0.56.0
 sqlalchemy[asyncio]==2.1.10
 aiosqlite==0.22.1
-asyncmy==0.2.18
+asyncmy==0.3.0
 python-dotenv==1.2.4
 authlib==1.9.11
 httpx==0.29.0
